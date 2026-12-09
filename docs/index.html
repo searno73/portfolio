@@ -337,21 +337,73 @@ async function fetchJson(url, timeoutMs) {
     clearTimeout(timer);
   }
 }
+async function fetchText(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function parseYahoo(data) {
+  const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
+  if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
+  return null;
+}
+function stooqSymbol(ticker) {
+  // Correspondance Stooq : suffixes en minuscules, .US pour les actions US.
+  // Ex. GOOGL -> googl.us, AAPL -> aapl.us, SAF.PA -> saf.pa, SAP.DE -> sap.de,
+  // WKL.AS -> wkl.as, SQN.SW -> sqn.sw, BRK-B -> brk-b.us.
+  const t = String(ticker || '').trim().toLowerCase();
+  if (!t) return null;
+  if (t.includes('.')) return t;
+  return t + '.us';
+}
+async function fetchStooq(ticker) {
+  // Troisième source de repli, après Yahoo direct et allorigins.
+  // CSV Stooq : Symbol,Date,Time,Open,High,Low,Close,Volume — le cours est la colonne Close (index 6).
+  const sym = stooqSymbol(ticker);
+  if (!sym) return null;
+  const url = 'https://stooq.com/q/l/?s=' + encodeURIComponent(sym) + '&f=sd2t2ohlcv&h&e=csv';
+  const attempts = [url, 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url)];
+  for (const u of attempts) {
+    try {
+      const text = await fetchText(u, 8000);
+      const lines = String(text || '').trim().split(/\r?\n/);
+      if (lines.length < 2) continue;
+      const cols = lines[1].split(',');
+      const close = Number(cols[6]);
+      if (isFinite(close) && close > 0) return { price: close, change: null };
+    } catch (e) { /* tentative suivante */ }
+  }
+  return null;
+}
 async function fetchQuote(ticker) {
   const enc = encodeURIComponent(ticker);
-  const direct = 'https://query2.finance.yahoo.com/v8/finance/chart/' + enc;
-  // Chaque tentative est limitée à 8 s : une requête bloquée ne bloque plus jamais l'actualisation.
-  try {
-    const data = await fetchJson(direct, 8000);
-    const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
-    if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
-  } catch (e) { /* repli ci-dessous */ }
-  try {
-    const data = await fetchJson('https://api.allorigins.win/raw?url=' + encodeURIComponent(direct), 8000);
-    const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
-    if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
-  } catch (e) { /* garder le dernier cours connu */ }
-  return null;
+  // Yahoo : query1 puis query2, en direct puis via allorigins.
+  const yahooUrls = [
+    'https://query1.finance.yahoo.com/v8/finance/chart/' + enc,
+    'https://query2.finance.yahoo.com/v8/finance/chart/' + enc
+  ];
+  for (const direct of yahooUrls) {
+    try {
+      const data = await fetchJson(direct, 8000);
+      const q = parseYahoo(data);
+      if (q) return q;
+    } catch (e) { /* repli ci-dessous */ }
+  }
+  for (const direct of yahooUrls) {
+    try {
+      const data = await fetchJson('https://api.allorigins.win/raw?url=' + encodeURIComponent(direct), 8000);
+      const q = parseYahoo(data);
+      if (q) return q;
+    } catch (e) { /* repli Stooq ci-dessous */ }
+  }
+  // Troisième source : Stooq en CSV (direct puis via allorigins).
+  return await fetchStooq(ticker);
 }
 async function refreshFx() {
   try {
@@ -373,18 +425,27 @@ async function refreshQuotes(manual) {
     const total = withTicker.length;
     // Requêtes par lots de 5 en parallèle, chacune avec un délai de 8 s.
     // Un échec ne bloque pas les autres : le dernier cours connu est conservé.
-    for (let i = 0; i < withTicker.length; i += 5) {
-      const batch = withTicker.slice(i, i + 5);
-      const results = await Promise.allSettled(batch.map(p => fetchQuote(p.ticker)));
-      results.forEach((r, idx) => {
-        if (r.status === 'fulfilled' && r.value) {
-          const p = batch[idx];
-          p.price = r.value.price;
-          if (r.value.change != null) p.dayChangePct = r.value.change;
-          p.priceIsLive = true; ok++;
-        }
-      });
+    async function runBatch(list) {
+      const failed = [];
+      for (let i = 0; i < list.length; i += 5) {
+        const batch = list.slice(i, i + 5);
+        const results = await Promise.allSettled(batch.map(p => fetchQuote(p.ticker)));
+        results.forEach((r, idx) => {
+          if (r.status === 'fulfilled' && r.value) {
+            const p = batch[idx];
+            p.price = r.value.price;
+            if (r.value.change != null) p.dayChangePct = r.value.change;
+            p.priceIsLive = true; ok++;
+          } else {
+            failed.push(batch[idx]);
+          }
+        });
+      }
+      return failed;
     }
+    // Premier passage, puis une seule deuxième tentative pour les tickers en échec.
+    const failedFirst = await runBatch(withTicker);
+    if (failedFirst.length) await runBatch(failedFirst);
     lastUpdate = new Date();
     saveState();
     renderAll();
