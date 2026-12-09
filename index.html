@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gestion de mes finances</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 18px; line-height: 1.6; color: #1a1a1a; background: #f4f6f8; margin: 0; padding: 0; }
+  header { background: #0f2a44; color: #fff; padding: 28px 20px; }
+  header h1 { font-size: 30px; margin: 0 0 8px 0; line-height: 1.2; }
+  header p { margin: 4px 0; font-size: 18px; opacity: .92; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 60px; }
+  h2 { font-size: 24px; margin: 32px 0 12px; color: #0f2a44; }
+  h3 { font-size: 22px; margin: 20px 0 10px; color: #0f2a44; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 20px 0; }
+  .card { background: #fff; border: 1px solid #dfe5ea; border-radius: 12px; padding: 18px; }
+  .card .label { font-size: 18px; color: #555; }
+  .card .value { font-size: 28px; font-weight: 700; color: #0f2a44; margin-top: 4px; }
+  .card .sub { font-size: 18px; color: #555; margin-top: 4px; }
+  .positive { color: #0a7a3d; }
+  .negative { color: #b3261e; }
+  .controls { background: #fff; border: 1px solid #dfe5ea; border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .controls label { font-weight: 600; }
+  .btn { font-size: 18px; padding: 10px 18px; border-radius: 8px; border: 1px solid #0f2a44; background: #0f2a44; color: #fff; cursor: pointer; }
+  .btn.secondary { background: #fff; color: #0f2a44; }
+  .btn.danger { background: #fff; color: #b3261e; border-color: #b3261e; }
+  .btn.active { background: #1a6fb5; border-color: #1a6fb5; }
+  .status { font-size: 18px; color: #444; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .chart-box { background: #fff; border: 1px solid #dfe5ea; border-radius: 12px; padding: 18px; }
+  .chart-box canvas { max-height: 320px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; font-size: 18px; }
+  th, td { padding: 12px 10px; border-bottom: 1px solid #e3e8ec; text-align: left; vertical-align: middle; }
+  th { background: #eef2f5; font-size: 18px; }
+  .table-wrap { overflow-x: auto; border: 1px solid #dfe5ea; border-radius: 12px; }
+  input, select { font-size: 18px; padding: 9px 10px; border: 1px solid #b9c4cc; border-radius: 8px; width: 100%; }
+  td input { width: 110px; }
+  .small { font-size: 18px; color: #555; }
+  form.add { background: #fff; border: 1px solid #dfe5ea; border-radius: 12px; padding: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; align-items: end; }
+  form.add label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .notes { background: #fff8e1; border: 1px solid #f0d48a; border-radius: 12px; padding: 18px; }
+  .badge { display: inline-block; font-size: 16px; padding: 2px 8px; border-radius: 20px; background: #eef2f5; color: #333; }
+  .badge.live { background: #dff3e6; color: #0a7a3d; }
+  .badge.sheet { background: #fff3cd; color: #7a5b00; }
+  footer { text-align: center; color: #666; font-size: 18px; padding: 20px; }
+  @media (max-width: 640px) { body { font-size: 18px; } header h1 { font-size: 26px; } td input { width: 90px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Gestion de mes finances</h1>
+  <p>Portefeuille suivi depuis votre extrait Google Sheet du 9 décembre 2026.</p>
+  <p>Les données sont sauvegardées dans ce navigateur. Les cours sont actualisés toutes les 15 minutes.</p>
+</header>
+<main>
+
+  <div class="cards" id="summary-cards"></div>
+
+  <div class="controls">
+    <div>
+      <label>Devise d'affichage :</label><br>
+      <button class="btn currency-btn" data-cur="CHF">CHF</button>
+      <button class="btn currency-btn" data-cur="EUR">EUR</button>
+      <button class="btn currency-btn" data-cur="USD">USD</button>
+    </div>
+    <div>
+      <button class="btn" id="refresh-btn" type="button">Actualiser maintenant</button>
+    </div>
+    <div class="status" id="status">Dernière mise à jour : —</div>
+  </div>
+
+  <h2>Répartition du portefeuille</h2>
+  <div class="charts">
+    <div class="chart-box"><h3>Par secteur</h3><canvas id="sectorChart"></canvas><p class="small" id="sector-fallback"></p></div>
+    <div class="chart-box"><h3>Par région</h3><canvas id="regionChart"></canvas><p class="small" id="region-fallback"></p></div>
+    <div class="chart-box"><h3>Par devise</h3><canvas id="currencyChart"></canvas><p class="small" id="currency-fallback"></p></div>
+  </div>
+
+  <h2>Positions (<span id="position-count">28</span>)</h2>
+  <p class="small">Quantité et prix d'achat sont modifiables directement dans le tableau. Si la quantité est vide, c'est la valeur de la feuille qui est affichée. « Cours de la feuille » signifie que le cours en direct n'a pas encore pu être récupéré.</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Nom</th><th>Ticker</th><th>Cours</th><th>Variation jour</th><th>Quantité</th><th>Prix d'achat</th><th>Valeur</th><th>Source</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="positions-body"></tbody>
+    </table>
+  </div>
+
+  <h2>Ajouter une position</h2>
+  <form class="add" id="add-form">
+    <div><label for="f-name">Entreprise / ETF</label><input id="f-name" required placeholder="Ex. Nestlé"></div>
+    <div><label for="f-ticker">Ticker</label><input id="f-ticker" placeholder="Ex. NESN.SW"></div>
+    <div><label for="f-currency">Devise</label><select id="f-currency"><option>USD</option><option>EUR</option><option selected>CHF</option></select></div>
+    <div><label for="f-qty">Quantité</label><input id="f-qty" type="number" step="any" min="0" placeholder="Ex. 50"></div>
+    <div><label for="f-buy">Prix d'achat</label><input id="f-buy" type="number" step="any" min="0" placeholder="Ex. 95.20"></div>
+    <div><label for="f-sector">Secteur</label><input id="f-sector" placeholder="Ex. santé"></div>
+    <div><label for="f-region">Région</label><input id="f-region" placeholder="Ex. Europe"></div>
+    <div><button class="btn" type="submit">Ajouter la position</button></div>
+  </form>
+
+  <h2>Notes de la feuille</h2>
+  <div class="notes">
+    <p><strong>Renforcer :</strong> Amazon (230).</p>
+    <p><strong>Suivre / acheter :</strong> IBKR (70), ASML (1000).</p>
+    <p class="small">Repères : fin 2021 : 747 432 CHF — fin 2025 : 787 000 CHF. Gain depuis fin 2021 : +93 779 CHF (+12,5 %). Gain en 2026 : +54 211 CHF (+6,9 %).</p>
+  </div>
+
+</main>
+<footer>Site autonome — aucune donnée n'est envoyée à un serveur. Sauvegarde locale dans ce navigateur uniquement.</footer>
+
+<script>
+const STORAGE_KEY = 'norbert-portfolio-v1';
+const CASH_CHF = 3100;
+const BASELINE_2021 = 747432;
+const BASELINE_2025 = 787000;
+
+// Prix initiaux = prix de la feuille du 9 décembre 2026. Aucun cours inventé.
+const INITIAL_POSITIONS = [
+  {id:1, name:"ETF S&P 500", ticker:"", currency:"USD", sheetPrice:787.4, sheetValueChf:255633, sector:"", region:"USA", kind:"ETF", quantity:null, purchasePrice:null, price:787.4, dayChangePct:null, priceIsLive:false},
+  {id:2, name:"ETF Europe hedgé CHF", ticker:"", currency:"CHF", sheetPrice:27.73, sheetValueChf:87350, sector:"", region:"Europe", kind:"ETF", quantity:null, purchasePrice:null, price:27.73, dayChangePct:null, priceIsLive:false},
+  {id:3, name:"ETF MSCI EM", ticker:"", currency:"USD", sheetPrice:48.3, sheetValueChf:57807, sector:"", region:"Chine et émergents", kind:"ETF", quantity:null, purchasePrice:null, price:48.3, dayChangePct:null, priceIsLive:false},
+  {id:4, name:"Berkshire Hathaway", ticker:"BRK-B", currency:"USD", sheetPrice:573.1, sheetValueChf:35255, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:573.1, dayChangePct:null, priceIsLive:false},
+  {id:5, name:"Visa", ticker:"V", currency:"USD", sheetPrice:439.3, sheetValueChf:31903, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:439.3, dayChangePct:null, priceIsLive:false},
+  {id:6, name:"Markel Group", ticker:"MKL", currency:"USD", sheetPrice:1915, sheetValueChf:31092, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:1915, dayChangePct:null, priceIsLive:false},
+  {id:7, name:"Meta Platforms", ticker:"META", currency:"USD", sheetPrice:645.9, sheetValueChf:25938, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:645.9, dayChangePct:null, priceIsLive:false},
+  {id:8, name:"Amazon", ticker:"AMZN", currency:"USD", sheetPrice:258.7, sheetValueChf:25414, sector:"conso discrétionnaire", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:258.7, dayChangePct:null, priceIsLive:false},
+  {id:9, name:"Microsoft", ticker:"MSFT", currency:"USD", sheetPrice:457.6, sheetValueChf:25412, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:457.6, dayChangePct:null, priceIsLive:false},
+  {id:10, name:"Alphabet", ticker:"GOOGL", currency:"USD", sheetPrice:281, sheetValueChf:24005, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:281, dayChangePct:null, priceIsLive:false},
+  {id:11, name:"Safran", ticker:"SAF.PA", currency:"EUR", sheetPrice:317, sheetValueChf:22091, sector:"industrie", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:317, dayChangePct:null, priceIsLive:false},
+  {id:12, name:"S&P Global", ticker:"SPGI", currency:"USD", sheetPrice:475.6, sheetValueChf:20315, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:475.6, dayChangePct:null, priceIsLive:false},
+  {id:13, name:"BlackRock", ticker:"BLK", currency:"USD", sheetPrice:1141, sheetValueChf:19499, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:1141, dayChangePct:null, priceIsLive:false},
+  {id:14, name:"Apple", ticker:"AAPL", currency:"USD", sheetPrice:351.5, sheetValueChf:18018, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:351.5, dayChangePct:null, priceIsLive:false},
+  {id:15, name:"Euronext", ticker:"ENX.PA", currency:"EUR", sheetPrice:178.9, sheetValueChf:16623, sector:"services financiers", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:178.9, dayChangePct:null, priceIsLive:false},
+  {id:16, name:"Swissquote", ticker:"SQN.SW", currency:"CHF", sheetPrice:33.64, sheetValueChf:15474, sector:"services financiers", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:33.64, dayChangePct:null, priceIsLive:false},
+  {id:17, name:"Wolters Kluwer", ticker:"WKL.AS", currency:"EUR", sheetPrice:94.32, sheetValueChf:14899, sector:"industrie", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:94.32, dayChangePct:null, priceIsLive:false},
+  {id:18, name:"Partners Group", ticker:"PGHN.SW", currency:"CHF", sheetPrice:618, sheetValueChf:13596, sector:"services financiers", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:618, dayChangePct:null, priceIsLive:false},
+  {id:19, name:"Booking", ticker:"BKNG", currency:"USD", sheetPrice:154.2, sheetValueChf:13178, sector:"conso discrétionnaire", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:154.2, dayChangePct:null, priceIsLive:false},
+  {id:20, name:"Fair Isaac", ticker:"FICO", currency:"USD", sheetPrice:650, sheetValueChf:12217, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:650, dayChangePct:null, priceIsLive:false},
+  {id:21, name:"Pinduoduo", ticker:"PDD", currency:"USD", sheetPrice:89.38, sheetValueChf:11454, sector:"conso discrétionnaire", region:"Chine et émergents", kind:"action", quantity:null, purchasePrice:null, price:89.38, dayChangePct:null, priceIsLive:false},
+  {id:22, name:"SAP", ticker:"SAP.DE", currency:"EUR", sheetPrice:193.2, sheetValueChf:10772, sector:"TECH / communication", region:"Europe", kind:"action", quantity:null, purchasePrice:null, price:193.2, dayChangePct:null, priceIsLive:false},
+  {id:23, name:"UnitedHealth Group", ticker:"UNH", currency:"USD", sheetPrice:358.8, sheetValueChf:10729, sector:"santé", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:358.8, dayChangePct:null, priceIsLive:false},
+  {id:24, name:"Salesforce", ticker:"CRM", currency:"USD", sheetPrice:176.5, sheetValueChf:10557, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:176.5, dayChangePct:null, priceIsLive:false},
+  {id:25, name:"Adobe", ticker:"ADBE", currency:"USD", sheetPrice:209.9, sheetValueChf:8068, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:209.9, dayChangePct:null, priceIsLive:false},
+  {id:26, name:"Circle", ticker:"CRCL", currency:"USD", sheetPrice:48.88, sheetValueChf:7517, sector:"services financiers", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:48.88, dayChangePct:null, priceIsLive:false},
+  {id:27, name:"Reddit", ticker:"RDDT", currency:"USD", sheetPrice:96, sheetValueChf:7382, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:96, dayChangePct:null, priceIsLive:false},
+  {id:28, name:"Strategy", ticker:"MSTR", currency:"USD", sheetPrice:69.21, sheetValueChf:5913, sector:"TECH / communication", region:"USA", kind:"action", quantity:null, purchasePrice:null, price:69.21, dayChangePct:null, priceIsLive:false}
+];
+
+let fx = { usdChf: 0.8544, eurChf: 0.9293 }; // taux du 9 déc. 2026
+let displayCurrency = 'CHF';
+let lastUpdate = null;
+let charts = {};
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF' };
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.positions) || !parsed.positions.length) throw new Error('empty');
+    return parsed;
+  } catch (e) {
+    return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF' };
+  }
+}
+let state = loadState();
+let positions = state.positions;
+displayCurrency = state.displayCurrency || 'CHF';
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ positions, displayCurrency, savedAt: new Date().toISOString() }));
+}
+
+function toChf(amount, currency) {
+  if (currency === 'USD') return amount * fx.usdChf;
+  if (currency === 'EUR') return amount * fx.eurChf;
+  return amount;
+}
+function fromChf(amountChf) {
+  if (displayCurrency === 'USD') return amountChf / fx.usdChf;
+  if (displayCurrency === 'EUR') return amountChf / fx.eurChf;
+  return amountChf;
+}
+function fmt(amountChf) {
+  const v = fromChf(amountChf);
+  return v.toLocaleString('fr-CH', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' ' + displayCurrency;
+}
+function fmtPrice(p, currency) {
+  if (p == null) return '—';
+  return Number(p).toLocaleString('fr-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + currency;
+}
+function positionValueChf(p) {
+  if (p.quantity != null && p.quantity !== '' && Number(p.quantity) > 0 && p.price != null) {
+    return toChf(Number(p.quantity) * Number(p.price), p.currency);
+  }
+  return p.sheetValueChf || 0;
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderSummary() {
+  const totalPositions = positions.reduce((s, p) => s + positionValueChf(p), 0);
+  const total = totalPositions + CASH_CHF;
+  const gain2021 = total - BASELINE_2021;
+  const gain2021Pct = (gain2021 / BASELINE_2021 * 100);
+  const gain2025 = total - BASELINE_2025;
+  document.getElementById('position-count').textContent = positions.length;
+  document.getElementById('summary-cards').innerHTML =
+    '<div class="card"><div class="label">Valeur totale (avec cash)</div><div class="value">' + fmt(total) + '</div><div class="sub">dont positions : ' + fmt(totalPositions) + '</div></div>' +
+    '<div class="card"><div class="label">Cash</div><div class="value">' + fmt(CASH_CHF) + '</div><div class="sub">0,4 % du total</div></div>' +
+    '<div class="card"><div class="label">Gain depuis fin 2021</div><div class="value ' + (gain2021 >= 0 ? 'positive' : 'negative') + '">' + (gain2021 >= 0 ? '+' : '') + fmt(gain2021) + '</div><div class="sub">' + (gain2021Pct >= 0 ? '+' : '') + gain2021Pct.toFixed(1).replace('.', ',') + ' % — feuille : +93 779 CHF (+12,5 %)</div></div>' +
+    '<div class="card"><div class="label">Gain en 2026 (feuille)</div><div class="value positive">+54 211 CHF</div><div class="sub">+6,9 % — variation vs fin 2025 : ' + fmt(gain2025) + '</div></div>';
+}
+
+function renderTable() {
+  const body = document.getElementById('positions-body');
+  body.innerHTML = positions.map(p => {
+    const val = positionValueChf(p);
+    const change = p.dayChangePct;
+    const changeHtml = change == null ? '—' : '<span class="' + (change >= 0 ? 'positive' : 'negative') + '">' + (change >= 0 ? '+' : '') + change.toFixed(2).replace('.', ',') + ' %</span>';
+    return '<tr>' +
+      '<td><strong>' + esc(p.name) + '</strong><br><span class="small">' + esc(p.kind === 'ETF' ? 'ETF' : 'Action') + ' — ' + esc(p.region || '') + '</span></td>' +
+      '<td>' + esc(p.ticker || '—') + '</td>' +
+      '<td>' + fmtPrice(p.price, p.currency) + '</td>' +
+      '<td>' + changeHtml + '</td>' +
+      '<td><input type="number" step="any" min="0" data-id="' + p.id + '" data-field="quantity" value="' + (p.quantity == null ? '' : p.quantity) + '" placeholder="—"></td>' +
+      '<td><input type="number" step="any" min="0" data-id="' + p.id + '" data-field="purchasePrice" value="' + (p.purchasePrice == null ? '' : p.purchasePrice) + '" placeholder="—"></td>' +
+      '<td><strong>' + fmt(val) + '</strong></td>' +
+      '<td><span class="badge ' + (p.priceIsLive ? 'live' : 'sheet') + '">' + (p.priceIsLive ? 'Cours en direct' : 'Cours de la feuille') + '</span></td>' +
+      '<td><button class="btn secondary" type="button" data-edit="' + p.id + '">Modifier</button> <button class="btn danger" type="button" data-delete="' + p.id + '">Supprimer</button></td>' +
+      '</tr>';
+  }).join('');
+  body.querySelectorAll('input[data-id]').forEach(input => {
+    input.addEventListener('change', () => {
+      const p = positions.find(x => x.id === Number(input.dataset.id));
+      if (!p) return;
+      const v = input.value === '' ? null : Number(input.value);
+      p[input.dataset.field] = (v != null && !isNaN(v)) ? v : null;
+      saveState(); renderSummary(); renderTable(); renderCharts();
+    });
+  });
+  body.querySelectorAll('[data-delete]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = positions.find(x => x.id === Number(btn.dataset.delete));
+      if (p && confirm('Supprimer ' + p.name + ' ?')) {
+        positions = positions.filter(x => x.id !== p.id);
+        saveState(); renderAll();
+      }
+    });
+  });
+  body.querySelectorAll('[data-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = positions.find(x => x.id === Number(btn.dataset.edit));
+      if (!p) return;
+      const name = prompt('Nom de la position :', p.name); if (name == null) return;
+      const ticker = prompt('Ticker (laisser vide pour un ETF sans ticker) :', p.ticker || ''); if (ticker == null) return;
+      const currency = prompt('Devise (USD, EUR ou CHF) :', p.currency); if (currency == null) return;
+      const sector = prompt('Secteur :', p.sector || ''); if (sector == null) return;
+      const region = prompt('Région :', p.region || ''); if (region == null) return;
+      p.name = name.trim() || p.name;
+      p.ticker = ticker.trim().toUpperCase();
+      if (['USD','EUR','CHF'].includes(currency.trim().toUpperCase())) p.currency = currency.trim().toUpperCase();
+      p.sector = sector.trim(); p.region = region.trim();
+      saveState(); renderAll();
+    });
+  });
+}
+
+function aggregate(keyFn) {
+  const map = {};
+  positions.forEach(p => {
+    const k = keyFn(p) || 'Non classé';
+    map[k] = (map[k] || 0) + positionValueChf(p);
+  });
+  return map;
+}
+function renderCharts() {
+  const sector = aggregate(p => p.sector);
+  const region = aggregate(p => p.region);
+  const currency = aggregate(p => p.currency);
+  const fallback = (id, map) => {
+    document.getElementById(id).textContent = Object.entries(map).map(([k, v]) => k + ' : ' + fmt(v)).join(' — ');
+  };
+  fallback('sector-fallback', sector); fallback('region-fallback', region); fallback('currency-fallback', currency);
+  if (typeof Chart === 'undefined') return;
+  const colors = ['#0f2a44','#1a6fb5','#2a9d8f','#e9c46a','#e76f51','#6a4c93','#f4a261','#8ab17d','#457b9d','#ffb703'];
+  const make = (id, labels, values, type) => {
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart(document.getElementById(id), { type: type || 'pie',
+      data: { labels, datasets: [{ data: values, backgroundColor: colors }] },
+      options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 14 } } }, tooltip: { callbacks: { label: ctx => ' ' + ctx.label + ' : ' + fmt(ctx.parsed) } } } } });
+  };
+  make('sectorChart', Object.keys(sector), Object.values(sector), 'pie');
+  make('regionChart', Object.keys(region), Object.values(region), 'pie');
+  make('currencyChart', Object.keys(currency), Object.values(currency), 'bar');
+}
+
+function renderCurrencyButtons() {
+  document.querySelectorAll('.currency-btn').forEach(b => b.classList.toggle('active', b.dataset.cur === displayCurrency));
+}
+function renderStatus(extra) {
+  const el = document.getElementById('status');
+  const when = lastUpdate ? lastUpdate.toLocaleString('fr-CH') : '—';
+  el.textContent = 'Dernière mise à jour : ' + when + (extra ? ' — ' + extra : '');
+}
+function renderAll() { renderSummary(); renderTable(); renderCharts(); renderCurrencyButtons(); renderStatus(); }
+
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+async function fetchQuote(ticker) {
+  const enc = encodeURIComponent(ticker);
+  const direct = 'https://query2.finance.yahoo.com/v8/finance/chart/' + enc;
+  try {
+    const data = await fetchJson(direct);
+    const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
+    if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
+  } catch (e) { /* repli ci-dessous */ }
+  try {
+    const data = await fetchJson('https://api.allorigins.win/raw?url=' + encodeURIComponent(direct));
+    const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
+    if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
+  } catch (e) { /* garder le dernier cours connu */ }
+  return null;
+}
+async function refreshFx() {
+  try {
+    const data = await fetchJson('https://api.frankfurter.app/latest?from=CHF&to=EUR,USD');
+    if (data && data.rates && data.rates.EUR && data.rates.USD) {
+      // frankfurter donne EUR/CHF et USD/CHF inversés : 1 CHF = x EUR/USD, donc 1 EUR = 1/x CHF
+      fx.eurChf = 1 / data.rates.EUR;
+      fx.usdChf = 1 / data.rates.USD;
+    }
+  } catch (e) { /* garder les taux embarqués */ }
+}
+async function refreshQuotes(manual) {
+  const btn = document.getElementById('refresh-btn');
+  btn.disabled = true; btn.textContent = 'Actualisation…';
+  await refreshFx();
+  let ok = 0, total = 0;
+  for (const p of positions) {
+    if (!p.ticker) continue;
+    total++;
+    const q = await fetchQuote(p.ticker);
+    if (q) { p.price = q.price; if (q.change != null) p.dayChangePct = q.change; p.priceIsLive = true; ok++; }
+  }
+  lastUpdate = new Date();
+  saveState();
+  renderAll();
+  renderStatus(ok > 0 ? ok + ' / ' + total + ' cours en direct, les autres gardent le dernier cours connu.' : 'Aucun cours en direct récupéré — derniers cours connus conservés.');
+  btn.disabled = false; btn.textContent = 'Actualiser maintenant';
+}
+
+document.querySelectorAll('.currency-btn').forEach(b => {
+  b.addEventListener('click', () => { displayCurrency = b.dataset.cur; saveState(); renderAll(); });
+});
+document.getElementById('refresh-btn').addEventListener('click', () => refreshQuotes(true));
+document.getElementById('add-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = document.getElementById('f-name').value.trim();
+  if (!name) return;
+  const qty = document.getElementById('f-qty').value;
+  const buy = document.getElementById('f-buy').value;
+  const currency = document.getElementById('f-currency').value;
+  const price = buy ? Number(buy) : null;
+  positions.push({
+    id: Date.now(), name, ticker: document.getElementById('f-ticker').value.trim().toUpperCase(),
+    currency, sheetPrice: price, sheetValueChf: (qty && price) ? toChf(Number(qty) * price, currency) : 0,
+    sector: document.getElementById('f-sector').value.trim(), region: document.getElementById('f-region').value.trim(),
+    kind: 'action', quantity: qty === '' ? null : Number(qty), purchasePrice: buy === '' ? null : Number(buy),
+    price: price, dayChangePct: null, priceIsLive: false
+  });
+  saveState(); renderAll();
+  e.target.reset(); document.getElementById('f-currency').value = 'CHF';
+  alert('Position ajoutée et sauvegardée dans ce navigateur.');
+});
+
+renderAll();
+refreshQuotes(false);
+setInterval(() => refreshQuotes(false), 15 * 60 * 1000);
+</script>
+</body>
+</html>
