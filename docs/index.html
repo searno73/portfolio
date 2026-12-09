@@ -66,6 +66,10 @@
       <button class="btn currency-btn" data-cur="USD">USD</button>
     </div>
     <div>
+      <label for="cash-input">Liquidités / Cash (CHF) :</label><br>
+      <input id="cash-input" type="number" step="any" min="0" style="width: 160px;" value="3100">
+    </div>
+    <div>
       <button class="btn" id="refresh-btn" type="button">Actualiser maintenant</button>
     </div>
     <div class="status" id="status">Dernière mise à jour : —</div>
@@ -79,7 +83,7 @@
   </div>
 
   <h2>Positions (<span id="position-count">28</span>)</h2>
-  <p class="small">Quantité et prix d'achat sont modifiables directement dans le tableau. Si la quantité est vide, c'est la valeur de la feuille qui est affichée. « Cours de la feuille » signifie que le cours en direct n'a pas encore pu être récupéré.</p>
+  <p class="small">La valeur d'une position est uniquement <strong>quantité × cours</strong> (cours en direct si disponible, sinon cours de la feuille). Si la quantité est vide, la valeur affiche « — » et ne contribue pas au total : la valeur de la feuille n'est affichée qu'en petit, comme référence. « Cours de la feuille » signifie que le cours en direct n'a pas encore pu être récupéré.</p>
   <div class="table-wrap">
     <table>
       <thead>
@@ -113,9 +117,11 @@
 
 <script>
 const STORAGE_KEY = 'norbert-portfolio-v1';
-const CASH_CHF = 3100;
 const BASELINE_2021 = 747432;
 const BASELINE_2025 = 787000;
+// Gains de référence de la feuille du 9 déc. 2026 (historique, basés sur les valeurs feuille).
+const GAIN_SINCE_2021_CHF = 93779;
+const GAIN_2026_CHF = 54211;
 
 // Prix initiaux = prix de la feuille du 9 décembre 2026. Aucun cours inventé.
 const INITIAL_POSITIONS = [
@@ -157,20 +163,22 @@ let charts = {};
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF' };
+    if (!raw) return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF', cashChf: 3100 };
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.positions) || !parsed.positions.length) throw new Error('empty');
+    if (parsed.cashChf == null || isNaN(Number(parsed.cashChf))) parsed.cashChf = 3100;
     return parsed;
   } catch (e) {
-    return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF' };
+    return { positions: JSON.parse(JSON.stringify(INITIAL_POSITIONS)), displayCurrency: 'CHF', cashChf: 3100 };
   }
 }
 let state = loadState();
 let positions = state.positions;
+let cashChf = Number(state.cashChf) || 0;
 displayCurrency = state.displayCurrency || 'CHF';
 
 function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ positions, displayCurrency, savedAt: new Date().toISOString() }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ positions, displayCurrency, cashChf, savedAt: new Date().toISOString() }));
 }
 
 function toChf(amount, currency) {
@@ -192,10 +200,19 @@ function fmtPrice(p, currency) {
   return Number(p).toLocaleString('fr-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + currency;
 }
 function positionValueChf(p) {
+  // Objectif 1 : la valeur est UNIQUEMENT quantité × cours.
+  // Sans quantité (ou quantité 0), la valeur est 0 dans les totaux et affichée « — ».
+  // La valeur de la feuille (sheetValueChf) ne sert jamais de valeur de position.
   if (p.quantity != null && p.quantity !== '' && Number(p.quantity) > 0 && p.price != null) {
     return toChf(Number(p.quantity) * Number(p.price), p.currency);
   }
-  return p.sheetValueChf || 0;
+  return 0;
+}
+function isComplete(p) {
+  return p.quantity != null && p.quantity !== '' && Number(p.quantity) > 0;
+}
+function fmtChf(amountChf) {
+  return Number(amountChf).toLocaleString('fr-CH', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' CHF';
 }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -203,16 +220,17 @@ function esc(s) {
 
 function renderSummary() {
   const totalPositions = positions.reduce((s, p) => s + positionValueChf(p), 0);
-  const total = totalPositions + CASH_CHF;
-  const gain2021 = total - BASELINE_2021;
-  const gain2021Pct = (gain2021 / BASELINE_2021 * 100);
-  const gain2025 = total - BASELINE_2025;
+  const total = totalPositions + cashChf;
+  const incomplete = positions.filter(p => !isComplete(p)).length;
+  const cashPct = total > 0 ? (cashChf / total * 100) : 0;
   document.getElementById('position-count').textContent = positions.length;
+  const cashInput = document.getElementById('cash-input');
+  if (cashInput && document.activeElement !== cashInput) cashInput.value = cashChf;
   document.getElementById('summary-cards').innerHTML =
-    '<div class="card"><div class="label">Valeur totale (avec cash)</div><div class="value">' + fmt(total) + '</div><div class="sub">dont positions : ' + fmt(totalPositions) + '</div></div>' +
-    '<div class="card"><div class="label">Cash</div><div class="value">' + fmt(CASH_CHF) + '</div><div class="sub">0,4 % du total</div></div>' +
-    '<div class="card"><div class="label">Gain depuis fin 2021</div><div class="value ' + (gain2021 >= 0 ? 'positive' : 'negative') + '">' + (gain2021 >= 0 ? '+' : '') + fmt(gain2021) + '</div><div class="sub">' + (gain2021Pct >= 0 ? '+' : '') + gain2021Pct.toFixed(1).replace('.', ',') + ' % — feuille : +93 779 CHF (+12,5 %)</div></div>' +
-    '<div class="card"><div class="label">Gain en 2026 (feuille)</div><div class="value positive">+54 211 CHF</div><div class="sub">+6,9 % — variation vs fin 2025 : ' + fmt(gain2025) + '</div></div>';
+    '<div class="card"><div class="label">Valeur totale (positions + cash)</div><div class="value">' + fmt(total) + '</div><div class="sub">dont positions : ' + fmt(totalPositions) + ' + cash : ' + fmt(cashChf) + '</div><div class="sub">' + incomplete + ' position(s) incomplète(s) sans quantité — elles ne contribuent pas au total.</div></div>' +
+    '<div class="card"><div class="label">Cash</div><div class="value">' + fmt(cashChf) + '</div><div class="sub">' + cashPct.toFixed(1).replace('.', ',') + ' % du total — modifiable ci-dessus.</div></div>' +
+    '<div class="card"><div class="label">Gain depuis fin 2021 (référence feuille)</div><div class="value positive">+' + fmt(GAIN_SINCE_2021_CHF) + '</div><div class="sub">+12,5 % — référence historique de la feuille du 9 déc. 2026, basée sur les valeurs feuille.</div></div>' +
+    '<div class="card"><div class="label">Gain en 2026 (référence feuille)</div><div class="value positive">+' + fmt(GAIN_2026_CHF) + '</div><div class="sub">+6,9 % — référence historique de la feuille du 9 déc. 2026.</div></div>';
 }
 
 function renderTable() {
@@ -228,7 +246,7 @@ function renderTable() {
       '<td>' + changeHtml + '</td>' +
       '<td><input type="number" step="any" min="0" data-id="' + p.id + '" data-field="quantity" value="' + (p.quantity == null ? '' : p.quantity) + '" placeholder="—"></td>' +
       '<td><input type="number" step="any" min="0" data-id="' + p.id + '" data-field="purchasePrice" value="' + (p.purchasePrice == null ? '' : p.purchasePrice) + '" placeholder="—"></td>' +
-      '<td><strong>' + fmt(val) + '</strong></td>' +
+      '<td>' + (isComplete(p) ? '<strong>' + fmt(val) + '</strong>' : '<strong>—</strong>') + '<br><span class="small">Valeur feuille (référence) : ' + fmtChf(p.sheetValueChf || 0) + '</span></td>' +
       '<td><span class="badge ' + (p.priceIsLive ? 'live' : 'sheet') + '">' + (p.priceIsLive ? 'Cours en direct' : 'Cours de la feuille') + '</span></td>' +
       '<td><button class="btn secondary" type="button" data-edit="' + p.id + '">Modifier</button> <button class="btn danger" type="button" data-delete="' + p.id + '">Supprimer</button></td>' +
       '</tr>';
@@ -291,11 +309,11 @@ function renderCharts() {
     if (charts[id]) charts[id].destroy();
     charts[id] = new Chart(document.getElementById(id), { type: type || 'pie',
       data: { labels, datasets: [{ data: values, backgroundColor: colors }] },
-      options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 14 } } }, tooltip: { callbacks: { label: ctx => ' ' + ctx.label + ' : ' + fmt(ctx.parsed) } } } } });
+      options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 14 } } }, tooltip: { callbacks: { label: ctx => ' ' + (ctx.label || '') + ' : ' + fmt(ctx.parsed != null ? ctx.parsed : ctx.raw) } } } } });
   };
   make('sectorChart', Object.keys(sector), Object.values(sector), 'pie');
   make('regionChart', Object.keys(region), Object.values(region), 'pie');
-  make('currencyChart', Object.keys(currency), Object.values(currency), 'bar');
+  make('currencyChart', Object.keys(currency), Object.values(currency), 'pie');
 }
 
 function renderCurrencyButtons() {
@@ -308,21 +326,28 @@ function renderStatus(extra) {
 }
 function renderAll() { renderSummary(); renderTable(); renderCharts(); renderCurrencyButtons(); renderStatus(); }
 
-async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+async function fetchJson(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function fetchQuote(ticker) {
   const enc = encodeURIComponent(ticker);
   const direct = 'https://query2.finance.yahoo.com/v8/finance/chart/' + enc;
+  // Chaque tentative est limitée à 8 s : une requête bloquée ne bloque plus jamais l'actualisation.
   try {
-    const data = await fetchJson(direct);
+    const data = await fetchJson(direct, 8000);
     const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
     if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
   } catch (e) { /* repli ci-dessous */ }
   try {
-    const data = await fetchJson('https://api.allorigins.win/raw?url=' + encodeURIComponent(direct));
+    const data = await fetchJson('https://api.allorigins.win/raw?url=' + encodeURIComponent(direct), 8000);
     const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
     if (meta && meta.regularMarketPrice) return { price: meta.regularMarketPrice, change: meta.regularMarketChangePercent ?? null };
   } catch (e) { /* garder le dernier cours connu */ }
@@ -330,7 +355,7 @@ async function fetchQuote(ticker) {
 }
 async function refreshFx() {
   try {
-    const data = await fetchJson('https://api.frankfurter.app/latest?from=CHF&to=EUR,USD');
+    const data = await fetchJson('https://api.frankfurter.app/latest?from=CHF&to=EUR,USD', 8000);
     if (data && data.rates && data.rates.EUR && data.rates.USD) {
       // frankfurter donne EUR/CHF et USD/CHF inversés : 1 CHF = x EUR/USD, donc 1 EUR = 1/x CHF
       fx.eurChf = 1 / data.rates.EUR;
@@ -341,23 +366,46 @@ async function refreshFx() {
 async function refreshQuotes(manual) {
   const btn = document.getElementById('refresh-btn');
   btn.disabled = true; btn.textContent = 'Actualisation…';
-  await refreshFx();
-  let ok = 0, total = 0;
-  for (const p of positions) {
-    if (!p.ticker) continue;
-    total++;
-    const q = await fetchQuote(p.ticker);
-    if (q) { p.price = q.price; if (q.change != null) p.dayChangePct = q.change; p.priceIsLive = true; ok++; }
+  try {
+    await refreshFx();
+    let ok = 0;
+    const withTicker = positions.filter(p => p.ticker);
+    const total = withTicker.length;
+    // Requêtes par lots de 5 en parallèle, chacune avec un délai de 8 s.
+    // Un échec ne bloque pas les autres : le dernier cours connu est conservé.
+    for (let i = 0; i < withTicker.length; i += 5) {
+      const batch = withTicker.slice(i, i + 5);
+      const results = await Promise.allSettled(batch.map(p => fetchQuote(p.ticker)));
+      results.forEach((r, idx) => {
+        if (r.status === 'fulfilled' && r.value) {
+          const p = batch[idx];
+          p.price = r.value.price;
+          if (r.value.change != null) p.dayChangePct = r.value.change;
+          p.priceIsLive = true; ok++;
+        }
+      });
+    }
+    lastUpdate = new Date();
+    saveState();
+    renderAll();
+    renderStatus(ok > 0 ? ok + ' / ' + total + ' cours en direct, les autres gardent le dernier cours connu.' : 'Aucun cours en direct récupéré — derniers cours connus conservés.');
+  } catch (e) {
+    lastUpdate = new Date();
+    renderAll();
+    renderStatus('Actualisation partielle ou impossible — derniers cours connus conservés.');
+  } finally {
+    // Le bouton se réactive toujours, même en cas d'échec.
+    btn.disabled = false; btn.textContent = 'Actualiser maintenant';
   }
-  lastUpdate = new Date();
-  saveState();
-  renderAll();
-  renderStatus(ok > 0 ? ok + ' / ' + total + ' cours en direct, les autres gardent le dernier cours connu.' : 'Aucun cours en direct récupéré — derniers cours connus conservés.');
-  btn.disabled = false; btn.textContent = 'Actualiser maintenant';
 }
 
 document.querySelectorAll('.currency-btn').forEach(b => {
   b.addEventListener('click', () => { displayCurrency = b.dataset.cur; saveState(); renderAll(); });
+});
+document.getElementById('cash-input').addEventListener('change', (e) => {
+  const v = Number(e.target.value);
+  cashChf = (!isNaN(v) && v >= 0) ? v : 0;
+  saveState(); renderAll();
 });
 document.getElementById('refresh-btn').addEventListener('click', () => refreshQuotes(true));
 document.getElementById('add-form').addEventListener('submit', (e) => {
