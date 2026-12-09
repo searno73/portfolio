@@ -283,6 +283,8 @@ function renderTable() {
       if (['USD','EUR','CHF'].includes(currency.trim().toUpperCase())) p.currency = currency.trim().toUpperCase();
       p.sector = sector.trim(); p.region = region.trim();
       saveState(); renderAll();
+      // Si le ticker a changé, aller chercher son cours en direct tout de suite.
+      refreshQuotes(false);
     });
   });
 }
@@ -487,6 +489,8 @@ document.getElementById('add-form').addEventListener('submit', (e) => {
   saveState(); renderAll();
   e.target.reset(); document.getElementById('f-currency').value = 'CHF';
   alert('Position ajoutée et sauvegardée dans ce navigateur.');
+  // Aller chercher le cours en direct tout de suite pour la nouvelle position, sans attendre les 15 minutes.
+  refreshQuotes(false);
 });
 
 renderAll();
